@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.5.0](https://github.com/metaneutrons/ruscore/compare/ruscore-v1.4.0...ruscore-v1.5.0) (2026-06-07)
+
+
+### Features
+
+* **server:** add --version flag and version in /health response ([135c661](https://github.com/metaneutrons/ruscore/commit/135c661b1d991b42c77b5613e7d79d2601a8ed2b))
+* **web:** WCAG AAA compliance and Apple HIG design overhaul ([f09ea32](https://github.com/metaneutrons/ruscore/commit/f09ea32829c68ec5a2690e8c4db02f949c4d2809))
+
+
+### Bug Fixes
+
+* resolve all clippy pedantic+nursery warnings in ruscore-server ([c1073d8](https://github.com/metaneutrons/ruscore/commit/c1073d83dacd528984e7de1ccb0c494208940b13))
+
 ## [1.4.0](https://github.com/metaneutrons/ruscore/compare/ruscore-v1.3.0...ruscore-v1.4.0) (2026-04-07)
 
 
