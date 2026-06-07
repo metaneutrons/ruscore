@@ -1,4 +1,4 @@
-//! CLI tool to scrape MuseScore sheet music and convert to PDF.
+//! CLI tool to scrape `MuseScore` sheet music and convert to PDF.
 
 #![forbid(unsafe_code)]
 
@@ -6,11 +6,11 @@ use anyhow::Result;
 use clap::Parser;
 use std::path::PathBuf;
 
-/// Scrape MuseScore sheet music and convert to PDF.
+/// Scrape `MuseScore` sheet music and convert to PDF.
 #[derive(Parser)]
 #[command(version, about)]
 struct Cli {
-    /// MuseScore score URL
+    /// `MuseScore` score URL
     url: String,
 
     /// Output PDF path

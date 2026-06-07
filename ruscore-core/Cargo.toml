@@ -23,3 +23,6 @@ anyhow = "1.0.102"
 base64 = "0.22.1"
 tracing = "0.1.44"
 tempfile = "3.27.0"
+
+[lints]
+workspace = true

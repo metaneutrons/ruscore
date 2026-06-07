@@ -55,7 +55,7 @@ impl CdpSession {
                     continue;
                 };
 
-                if let Some(id) = val.get("id").and_then(|v| v.as_u64()) {
+                if let Some(id) = val.get("id").and_then(serde_json::Value::as_u64) {
                     // Response to a command
                     let mut map = pending_read.lock().await;
                     if let Some(sender) = map.remove(&id) {
@@ -154,7 +154,7 @@ impl CdpSession {
             .unwrap_or_default();
         let base64_encoded = result
             .get("base64Encoded")
-            .and_then(|v| v.as_bool())
+            .and_then(serde_json::Value::as_bool)
             .unwrap_or(false);
 
         if base64_encoded {

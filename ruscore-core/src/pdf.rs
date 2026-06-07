@@ -143,7 +143,10 @@ fn merge_pdfs(pdf_bytes_list: &[Vec<u8>]) -> Result<Document> {
     let mut pages_dict = lopdf::Dictionary::new();
     pages_dict.set("Type", Object::Name(b"Pages".to_vec()));
     pages_dict.set("Kids", Object::Array(kids));
-    pages_dict.set("Count", Object::Integer(page_refs.len() as i64));
+    pages_dict.set(
+        "Count",
+        Object::Integer(i64::try_from(page_refs.len()).unwrap_or(i64::MAX)),
+    );
     merged
         .objects
         .insert(pages_id, Object::Dictionary(pages_dict));
@@ -176,7 +179,7 @@ fn remap_object(obj: &Object, id_map: &BTreeMap<ObjectId, ObjectId>) -> Object {
         Object::Reference(id) => Object::Reference(*id_map.get(id).unwrap_or(id)),
         Object::Dictionary(dict) => {
             let mut new_dict = lopdf::Dictionary::new();
-            for (key, val) in dict.iter() {
+            for (key, val) in dict {
                 new_dict.set(key.clone(), remap_object(val, id_map));
             }
             Object::Dictionary(new_dict)
@@ -184,7 +187,7 @@ fn remap_object(obj: &Object, id_map: &BTreeMap<ObjectId, ObjectId>) -> Object {
         Object::Array(arr) => Object::Array(arr.iter().map(|v| remap_object(v, id_map)).collect()),
         Object::Stream(stream) => {
             let mut new_dict = lopdf::Dictionary::new();
-            for (key, val) in stream.dict.iter() {
+            for (key, val) in &stream.dict {
                 new_dict.set(key.clone(), remap_object(val, id_map));
             }
             Object::Stream(lopdf::Stream::new(new_dict, stream.content.clone()))

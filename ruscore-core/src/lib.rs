@@ -1,6 +1,6 @@
-//! Core library for MuseScore score scraping and PDF generation.
+//! Core library for `MuseScore` score scraping and PDF generation.
 //!
-//! Provides Chrome CDP management, MuseScore page scraping with metadata
+//! Provides Chrome CDP management, `MuseScore` page scraping with metadata
 //! extraction, and SVG-to-PDF conversion.
 
 #![forbid(unsafe_code)]
@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 /// Scraped score: page index → SVG bytes, sorted by page number.
 pub type ScorePages = BTreeMap<usize, Vec<u8>>;
 
-/// Metadata extracted from a MuseScore score page.
+/// Metadata extracted from a `MuseScore` score page.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ScoreMetadata {
     /// Score title.

@@ -1,4 +1,4 @@
-//! MuseScore scraper — navigate, scroll, capture SVGs via CDP network interception.
+//! `MuseScore` scraper — navigate, scroll, capture SVGs via CDP network interception.
 
 use anyhow::{Result, bail};
 use regex::Regex;
@@ -9,7 +9,7 @@ use tracing::{debug, info, warn};
 use crate::cdp::CdpSession;
 use crate::{ScoreMetadata, ScorePages};
 
-/// Scrape all score SVG pages and metadata from a MuseScore URL.
+/// Scrape all score SVG pages and metadata from a `MuseScore` URL.
 pub async fn scrape(session: &mut CdpSession, url: &str) -> Result<(ScorePages, ScoreMetadata)> {
     let svg_re = Regex::new(r"score_(\d+)\.svg")?;
 
@@ -21,11 +21,43 @@ pub async fn scrape(session: &mut CdpSession, url: &str) -> Result<(ScorePages, 
 
     // Wait for the score viewer to fully render
     info!("Waiting for score viewer to load...");
-    let mut viewer_ready = false;
+    wait_for_viewer(session).await?;
+
+    let total_pages = extract_page_count(session).await?;
+    info!("Score has {total_pages} pages.");
+
+    // Extract metadata from JSON-LD and DOM
+    let mut metadata = extract_metadata(session, total_pages).await?;
+    info!("Title: {}", metadata.title);
+
+    // Scroll and capture SVGs
+    let result = scroll_and_capture(session, &svg_re, total_pages).await?;
+
+    if result.is_empty() {
+        bail!(
+            "No SVG pages could be downloaded — the score may require a MuseScore subscription or the page structure has changed"
+        );
+    }
+
+    if result.len() < total_pages {
+        let msg = format!(
+            "Only {}/{} pages captured. This score likely requires a MuseScore Pro+ subscription to view the full score.",
+            result.len(),
+            total_pages
+        );
+        warn!("{msg}");
+        metadata.warnings.push(msg);
+    }
+
+    info!("Captured {}/{total_pages} SVGs.", result.len());
+    Ok((result, metadata))
+}
+
+/// Wait up to 60s for the score viewer to render. Handles Cloudflare challenges.
+async fn wait_for_viewer(session: &CdpSession) -> Result<()> {
     for i in 0..60 {
         sleep(Duration::from_secs(1)).await;
 
-        // Check if we're stuck on Cloudflare challenge
         let page_url: String = session
             .evaluate_string("window.location.href")
             .await
@@ -39,19 +71,16 @@ pub async fn scrape(session: &mut CdpSession, url: &str) -> Result<(ScorePages, 
             if i > 45 {
                 bail!("Cloudflare challenge not solved after 45s — page is blocked");
             }
-            // Try to auto-click Turnstile checkbox
             if i % 3 == 2 {
                 try_solve_turnstile(session).await;
             }
             continue;
         }
 
-        // Check for 404 / error pages
         if title.contains("404") || title.contains("Page not found") {
             bail!("Score page not found (404): {page_url}");
         }
 
-        // Check if the scrollable container has children (score pages)
         let children = session
             .evaluate_f64(
                 r#"(() => {
@@ -69,34 +98,26 @@ pub async fn scrape(session: &mut CdpSession, url: &str) -> Result<(ScorePages, 
             .unwrap_or(0.0);
 
         if children > 1.0 {
-            debug!(
-                "Score viewer ready after {}s ({} children)",
-                i + 1,
-                children as usize
-            );
-            viewer_ready = true;
-            break;
+            debug!("Score viewer ready after {}s ({children} children)", i + 1);
+            return Ok(());
         }
     }
 
-    if !viewer_ready {
-        bail!("Score viewer did not load after 60s — the page may not contain a playable score");
-    }
+    bail!("Score viewer did not load after 60s — the page may not contain a playable score");
+}
 
-    let total_pages = extract_page_count(session).await?;
-    info!("Score has {total_pages} pages.");
-
-    // Extract metadata from JSON-LD and DOM
-    let mut metadata = extract_metadata(session, total_pages).await?;
-    info!("Title: {}", metadata.title);
-
-    // Scroll page-by-page, waiting for each SVG to load before advancing
+/// Scroll the score viewer and capture SVG network responses.
+async fn scroll_and_capture(
+    session: &mut CdpSession,
+    svg_re: &Regex,
+    total_pages: usize,
+) -> Result<BTreeMap<usize, Vec<u8>>> {
     info!("Scrolling score viewer and capturing SVGs...");
     let mut svg_requests: BTreeMap<usize, String> = BTreeMap::new();
 
     // Drain initial events (score_0.svg loads with the page)
     sleep(Duration::from_secs(1)).await;
-    drain_svg_events(session, &svg_re, &mut svg_requests);
+    drain_svg_events(session, svg_re, &mut svg_requests);
 
     // Fire-and-forget continuous scroll inside the browser
     session
@@ -122,7 +143,7 @@ pub async fn scrape(session: &mut CdpSession, url: &str) -> Result<(ScorePages, 
         )
         .await?;
 
-    // Wait for each page's SVG to arrive, with per-page timeout
+    // Wait for each page's SVG to arrive
     for page_idx in 0..total_pages {
         if svg_requests.contains_key(&page_idx) {
             info!("  Page {} ✓ (already loaded)", page_idx + 1);
@@ -132,7 +153,7 @@ pub async fn scrape(session: &mut CdpSession, url: &str) -> Result<(ScorePages, 
         let mut found = false;
         for _ in 0..20 {
             sleep(Duration::from_millis(500)).await;
-            drain_svg_events(session, &svg_re, &mut svg_requests);
+            drain_svg_events(session, svg_re, &mut svg_requests);
             if svg_requests.contains_key(&page_idx) {
                 found = true;
                 break;
@@ -148,7 +169,7 @@ pub async fn scrape(session: &mut CdpSession, url: &str) -> Result<(ScorePages, 
 
     // Final drain for any stragglers
     sleep(Duration::from_secs(2)).await;
-    drain_svg_events(session, &svg_re, &mut svg_requests);
+    drain_svg_events(session, svg_re, &mut svg_requests);
 
     info!(
         "Found {} SVG responses. Fetching bodies...",
@@ -167,24 +188,7 @@ pub async fn scrape(session: &mut CdpSession, url: &str) -> Result<(ScorePages, 
         }
     }
 
-    if result.is_empty() {
-        bail!(
-            "No SVG pages could be downloaded — the score may require a MuseScore subscription or the page structure has changed"
-        );
-    }
-
-    if result.len() < total_pages {
-        let msg = format!(
-            "Only {}/{} pages captured. This score likely requires a MuseScore Pro+ subscription to view the full score.",
-            result.len(),
-            total_pages
-        );
-        warn!("{msg}");
-        metadata.warnings.push(msg);
-    }
-
-    info!("Captured {}/{total_pages} SVGs.", result.len());
-    Ok((result, metadata))
+    Ok(result)
 }
 
 /// Drain pending events and extract SVG response request IDs.
@@ -243,8 +247,69 @@ async fn extract_page_count(session: &CdpSession) -> Result<usize> {
     Ok(1)
 }
 
-/// Extract score metadata from JSON-LD (MusicComposition) and DOM.
+/// Extract score metadata from JSON-LD (`MusicComposition`) and DOM.
 async fn extract_metadata(session: &CdpSession, total_pages: usize) -> Result<ScoreMetadata> {
+    let ld_array = fetch_json_ld(session).await?;
+
+    let find_str = |key: &str| -> String {
+        for ld in &ld_array {
+            if let Some(v) = ld.get(key).and_then(|v| v.as_str()) {
+                if !v.is_empty() {
+                    return v.to_string();
+                }
+            }
+        }
+        String::new()
+    };
+
+    let title = find_str("name");
+    let description = {
+        let d = find_str("text");
+        if d.is_empty() {
+            find_str("description")
+        } else {
+            d
+        }
+    };
+    let thumbnail_url = find_str("thumbnailUrl");
+
+    let composer = extract_composer(&ld_array);
+
+    let alt = session
+        .evaluate_string("document.querySelector(\"img[src*='score_'][src*='.svg']\")?.alt || ''")
+        .await?;
+
+    let arranger = extract_arranger(&alt);
+    let instruments = extract_instruments(&alt);
+
+    let title = if title.is_empty() {
+        extract_title_from_alt(&alt)
+    } else {
+        title
+    };
+
+    let composer = if composer.is_empty() {
+        extract_composer_from_alt(&alt)
+    } else {
+        composer
+    };
+
+    let composer = strip_composer_prefixes(&composer);
+
+    Ok(ScoreMetadata {
+        title,
+        composer,
+        arranger,
+        instruments,
+        pages: total_pages,
+        description,
+        thumbnail_url,
+        warnings: Vec::new(),
+    })
+}
+
+/// Fetch and parse all JSON-LD blocks from the page.
+async fn fetch_json_ld(session: &CdpSession) -> Result<Vec<serde_json::Value>> {
     let json_str = session
         .evaluate_string(
             r#"(() => {
@@ -258,38 +323,19 @@ async fn extract_metadata(session: &CdpSession, total_pages: usize) -> Result<Sc
         )
         .await?;
 
-    let ld_array: Vec<serde_json::Value> = serde_json::from_str(&json_str).unwrap_or_default();
+    Ok(serde_json::from_str(&json_str).unwrap_or_default())
+}
 
-    // Helper: find first value for a key across all JSON-LD blocks
-    let find_str = |key: &str| -> String {
-        for ld in &ld_array {
-            if let Some(v) = ld.get(key).and_then(|v| v.as_str()) {
-                if !v.is_empty() {
-                    return v.to_string();
-                }
-            }
-        }
-        String::new()
-    };
-
-    let title = find_str("name");
-    let d = find_str("text");
-    let description = if d.is_empty() {
-        find_str("description")
-    } else {
-        d
-    };
-    let thumbnail_url = find_str("thumbnailUrl");
-
-    // Composer: check MusicComposition.composer or MusicRecording.byArtist
-    let composer = ld_array
+/// Extract composer from JSON-LD blocks.
+fn extract_composer(ld_array: &[serde_json::Value]) -> String {
+    ld_array
         .iter()
         .find_map(|ld| {
             ld.get("composer")
                 .and_then(|v| v.get("name").or(Some(v)))
                 .and_then(|v| v.as_str())
                 .filter(|s| !s.is_empty())
-                .map(|s| s.to_string())
+                .map(std::string::ToString::to_string)
         })
         .or_else(|| {
             ld_array.iter().find_map(|ld| {
@@ -297,26 +343,25 @@ async fn extract_metadata(session: &CdpSession, total_pages: usize) -> Result<Sc
                     .and_then(|v| v.get("name").or(Some(v)))
                     .and_then(|v| v.as_str())
                     .filter(|s| !s.is_empty())
-                    .map(|s| s.to_string())
+                    .map(std::string::ToString::to_string)
             })
         })
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
 
-    // Arranger + instruments from alt text: "... arranged by X ... for Organ, Trumpet ..."
-    let alt = session
-        .evaluate_string("document.querySelector(\"img[src*='score_'][src*='.svg']\")?.alt || ''")
-        .await?;
-
-    let arranger = Regex::new(r"arranged by ([^.]+?)(?:\s+for\s)")
+fn extract_arranger(alt: &str) -> String {
+    Regex::new(r"arranged by ([^.]+?)(?:\s+for\s)")
         .ok()
-        .and_then(|re| re.captures(&alt))
+        .and_then(|re| re.captures(alt))
         .and_then(|c| c.get(1))
         .map(|m| m.as_str().trim().to_string())
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
 
-    let instruments = Regex::new(r"\bfor\s+(.+?)(?:\s*[–\-]\s*\d+\s+of)")
+fn extract_instruments(alt: &str) -> Vec<String> {
+    Regex::new(r"\bfor\s+(.+?)(?:\s*[–\-]\s*\d+\s+of)")
         .ok()
-        .and_then(|re| re.captures(&alt))
+        .and_then(|re| re.captures(alt))
         .and_then(|c| c.get(1))
         .map(|m| {
             m.as_str()
@@ -325,53 +370,34 @@ async fn extract_metadata(session: &CdpSession, total_pages: usize) -> Result<Sc
                 .filter(|s| !s.is_empty())
                 .collect()
         })
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
 
-    // If title is still empty, try parsing from alt: "Title by Artist Sheet Music..."
-    let title = if title.is_empty() {
-        Regex::new(r"^(.+?)\s+by\s+")
-            .ok()
-            .and_then(|re| re.captures(&alt))
-            .and_then(|c| c.get(1))
-            .map(|m| m.as_str().trim().to_string())
-            .unwrap_or_default()
-    } else {
-        title
-    };
+fn extract_title_from_alt(alt: &str) -> String {
+    Regex::new(r"^(.+?)\s+by\s+")
+        .ok()
+        .and_then(|re| re.captures(alt))
+        .and_then(|c| c.get(1))
+        .map(|m| m.as_str().trim().to_string())
+        .unwrap_or_default()
+}
 
-    // If composer is still empty, try from alt: "... by Artist Sheet Music..."
-    let composer = if composer.is_empty() {
-        Regex::new(r"\bby\s+(.+?)\s+Sheet Music")
-            .ok()
-            .and_then(|re| re.captures(&alt))
-            .and_then(|c| c.get(1))
-            .map(|m| m.as_str().trim().to_string())
-            .unwrap_or_default()
-    } else {
-        composer
-    };
+fn extract_composer_from_alt(alt: &str) -> String {
+    Regex::new(r"\bby\s+(.+?)\s+Sheet Music")
+        .ok()
+        .and_then(|re| re.captures(alt))
+        .and_then(|c| c.get(1))
+        .map(|m| m.as_str().trim().to_string())
+        .unwrap_or_default()
+}
 
-    // Strip common prefixes from composer (case-insensitive)
-    let composer = {
-        let lower = composer.to_lowercase();
-        let prefixes = ["written by ", "words & music by ", "composed by "];
-        let stripped = prefixes
-            .iter()
-            .find(|p| lower.starts_with(*p))
-            .map(|p| composer[p.len()..].to_string());
-        stripped.unwrap_or(composer)
-    };
-
-    Ok(ScoreMetadata {
-        title,
-        composer,
-        arranger,
-        instruments,
-        pages: total_pages,
-        description,
-        thumbnail_url,
-        warnings: Vec::new(),
-    })
+fn strip_composer_prefixes(composer: &str) -> String {
+    let lower = composer.to_lowercase();
+    let prefixes = ["written by ", "words & music by ", "composed by "];
+    prefixes
+        .iter()
+        .find(|p| lower.starts_with(*p))
+        .map_or_else(|| composer.to_string(), |p| composer[p.len()..].to_string())
 }
 
 /// Dismiss cookie consent / GDPR banner if present.
@@ -450,15 +476,12 @@ async fn dismiss_cookie_consent(session: &CdpSession) {
         )
         .await;
 
-    match clicked {
-        Ok(v) => {
-            let result = v.as_str().unwrap_or("unknown");
-            if result != "no banner found" {
-                info!("Cookie consent: {result}");
-                sleep(Duration::from_millis(500)).await;
-            }
+    if let Ok(v) = clicked {
+        let result = v.as_str().unwrap_or("unknown");
+        if result != "no banner found" {
+            info!("Cookie consent: {result}");
+            sleep(Duration::from_millis(500)).await;
         }
-        Err(_) => {}
     }
 }
 
@@ -498,10 +521,7 @@ async fn try_solve_turnstile(session: &CdpSession) {
         )
         .await;
 
-    let coords = match coords {
-        Ok(v) => v,
-        Err(_) => return,
-    };
+    let Ok(coords) = coords else { return };
 
     let arr = match coords.as_array() {
         Some(a) if a.len() == 2 => a,
