@@ -26,6 +26,13 @@ use crate::state::AppState;
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    // Handle --version / -V before anything else
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--version" || a == "-V") {
+        println!("ruscore-server {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -84,7 +91,10 @@ async fn main() -> Result<()> {
         .with_state(state);
 
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
-    info!("Listening on http://{addr}");
+    info!(
+        "ruscore-server v{} listening on http://{addr}",
+        env!("CARGO_PKG_VERSION")
+    );
 
     let listener = tokio::net::TcpListener::bind(addr).await?;
     axum::serve(listener, app)

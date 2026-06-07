@@ -108,6 +108,7 @@ pub struct BatchDeleteResponse {
 #[derive(Serialize)]
 pub struct HealthResponse {
     status: &'static str,
+    version: &'static str,
 }
 
 // --- Confirmation guard via X-Confirm header ---
@@ -399,7 +400,10 @@ pub async fn retry_job(
 
 /// GET /health
 pub async fn health() -> Json<HealthResponse> {
-    Json(HealthResponse { status: "ok" })
+    Json(HealthResponse {
+        status: "ok",
+        version: env!("CARGO_PKG_VERSION"),
+    })
 }
 
 // --- Error handling (RFC 7807) ---
