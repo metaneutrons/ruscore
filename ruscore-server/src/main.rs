@@ -1,9 +1,6 @@
-//! ruscore web service — MuseScore score scraping API with job queue.
+//! `ruscore` web service — `MuseScore` score scraping API with job queue.
 
 #![forbid(unsafe_code)]
-#![warn(clippy::redundant_closure)]
-#![warn(clippy::implicit_clone)]
-#![warn(clippy::uninlined_format_args)]
 
 mod api;
 mod db;
@@ -13,6 +10,7 @@ mod worker;
 
 use anyhow::{Context, Result};
 use axum::Router;
+use axum::routing::{get, post};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -70,8 +68,6 @@ async fn main() -> Result<()> {
     tokio::spawn(async move {
         worker::run(worker_state, worker_notify).await;
     });
-
-    use axum::routing::{get, post};
 
     let app = Router::new()
         .route("/api/v1/jobs", post(api::create_job).get(api::list_jobs))

@@ -119,7 +119,7 @@ fn is_confirmed(headers: &HeaderMap) -> bool {
     headers.get(CONFIRM_HEADER).and_then(|v| v.to_str().ok()) == Some("yes")
 }
 
-/// Validate that the URL is a MuseScore score URL.
+/// Validate that the URL is a `MuseScore` score URL.
 fn validate_musescore_url(url: &str) -> Result<(), String> {
     let parsed = url::Url::parse(url).map_err(|e| format!("Invalid URL: {e}"))?;
     match parsed.host_str() {
@@ -202,7 +202,7 @@ pub async fn list_jobs(
         params.q.as_deref(),
     )?;
 
-    let total_pages = (list.total as f64 / per_page as f64).ceil() as i64;
+    let total_pages = (list.total + per_page - 1) / per_page;
 
     let mut links = Vec::new();
     if page > 1 {
@@ -272,10 +272,10 @@ pub async fn get_job(
     id: Result<Path<Uuid>, PathRejection>,
 ) -> Result<Response, AppError> {
     let Path(id) = id.map_err(AppError::from)?;
-    match state.db.get(id)? {
-        Some(job) => Ok(Json(job).into_response()),
-        None => Ok(ProblemDetail::not_found(format!("Job {id} not found"))),
-    }
+    state.db.get(id)?.map_or_else(
+        || Ok(ProblemDetail::not_found(format!("Job {id} not found"))),
+        |job| Ok(Json(job).into_response()),
+    )
 }
 
 /// GET /api/v1/jobs/:id/pdf — download the generated PDF.
@@ -284,9 +284,8 @@ pub async fn get_pdf(
     id: Result<Path<Uuid>, PathRejection>,
 ) -> Result<Response, AppError> {
     let Path(id) = id.map_err(AppError::from)?;
-    let job = match state.db.get(id)? {
-        Some(j) => j,
-        None => return Ok(ProblemDetail::not_found(format!("Job {id} not found"))),
+    let Some(job) = state.db.get(id)? else {
+        return Ok(ProblemDetail::not_found(format!("Job {id} not found")));
     };
 
     if job.status != JobStatus::Completed {
@@ -336,9 +335,10 @@ pub async fn delete_job(
             "Set header 'X-Confirm: yes' to confirm deletion",
         ));
     }
-    match state.db.delete(id)? {
-        true => Ok(StatusCode::NO_CONTENT.into_response()),
-        false => Ok(ProblemDetail::not_found(format!("Job {id} not found"))),
+    if state.db.delete(id)? {
+        Ok(StatusCode::NO_CONTENT.into_response())
+    } else {
+        Ok(ProblemDetail::not_found(format!("Job {id} not found")))
     }
 }
 
@@ -387,14 +387,13 @@ pub async fn retry_job(
     id: Result<Path<Uuid>, PathRejection>,
 ) -> Result<Response, AppError> {
     let Path(id) = id.map_err(AppError::from)?;
-    match state.db.retry(id)? {
-        true => {
-            state.job_notify.notify_one();
-            Ok(Json(serde_json::json!({"id": id, "status": "queued"})).into_response())
-        }
-        false => Ok(ProblemDetail::not_found(
+    if state.db.retry(id)? {
+        state.job_notify.notify_one();
+        Ok(Json(serde_json::json!({"id": id, "status": "queued"})).into_response())
+    } else {
+        Ok(ProblemDetail::not_found(
             "Job not found or not in failed state",
-        )),
+        ))
     }
 }
 
@@ -478,13 +477,16 @@ impl From<QueryRejection> for AppError {
 // --- Helpers ---
 
 fn hex_sha256(input: &str) -> String {
+    use std::fmt::Write;
     let mut hasher = Sha256::new();
     hasher.update(input.as_bytes());
     hasher
         .finalize()
         .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+        .fold(String::with_capacity(64), |mut s, b| {
+            let _ = write!(s, "{b:02x}");
+            s
+        })
 }
 
 fn build_list_url(params: &ListParams, page: i64, per_page: i64) -> String {

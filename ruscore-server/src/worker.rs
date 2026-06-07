@@ -21,8 +21,8 @@ pub async fn run(state: AppState, notify: Arc<Notify>) {
 
     loop {
         tokio::select! {
-            _ = notify.notified() => {},
-            _ = sleep(Duration::from_secs(5)) => {},
+            () = notify.notified() => {},
+            () = sleep(Duration::from_secs(5)) => {},
         }
 
         loop {
@@ -37,7 +37,6 @@ pub async fn run(state: AppState, notify: Arc<Notify>) {
 
             info!("Processing job {} ({})", job.id, job.url);
 
-            // Proactive Chrome recycling to prevent memory leaks
             if jobs_since_recycle >= CHROME_RECYCLE_AFTER {
                 info!("Recycling Chrome after {jobs_since_recycle} jobs.");
                 if let Some(mut c) = chrome.take() {
@@ -46,95 +45,100 @@ pub async fn run(state: AppState, notify: Arc<Notify>) {
                 jobs_since_recycle = 0;
             }
 
-            let mut last_err = String::new();
-            let mut succeeded = false;
+            let result = attempt_job(&state, &job.url, &mut chrome, &mut jobs_since_recycle).await;
 
-            for attempt in 1..=MAX_RETRIES {
-                // Ensure Chrome is running
-                if chrome.is_none() {
-                    match Chrome::start().await {
-                        Ok(c) => {
-                            chrome = Some(c);
-                            jobs_since_recycle = 0;
-                        }
-                        Err(e) => {
-                            last_err = format!("Chrome failed to start: {e:#}");
-                            error!("{last_err}");
-                            sleep(Duration::from_secs(RETRY_BACKOFF_SECS)).await;
-                            continue;
-                        }
+            match result {
+                Ok((metadata, pages, pdf_bytes)) => {
+                    let meta_json = serde_json::to_value(&metadata).unwrap_or_default();
+                    let page_count = i64::try_from(pages).unwrap_or(i64::MAX);
+                    if let Err(e) = state
+                        .db
+                        .complete(job.id, &meta_json, page_count, &pdf_bytes)
+                    {
+                        error!("Failed to store result for job {}: {e}", job.id);
                     }
+                    info!(
+                        "Job {} completed: {} ({pages} pages, {} bytes)",
+                        job.id,
+                        metadata.title,
+                        pdf_bytes.len()
+                    );
                 }
-
-                let session = &mut chrome.as_mut().unwrap().session;
-
-                // Per-job timeout to prevent hung jobs from blocking the queue
-                match timeout(
-                    Duration::from_secs(JOB_TIMEOUT_SECS),
-                    process_job(session, &job.url),
-                )
-                .await
-                {
-                    Ok(Ok((metadata, pages, pdf_bytes))) => {
-                        let meta_json = serde_json::to_value(&metadata).unwrap_or_default();
-                        if let Err(e) =
-                            state
-                                .db
-                                .complete(job.id, &meta_json, pages as i64, &pdf_bytes)
-                        {
-                            error!("Failed to store result for job {}: {e}", job.id);
-                        }
-                        info!(
-                            "Job {} completed: {} ({} pages, {} bytes)",
-                            job.id,
-                            metadata.title,
-                            pages,
-                            pdf_bytes.len()
-                        );
-                        succeeded = true;
-                        jobs_since_recycle += 1;
-                        break;
-                    }
-                    Ok(Err(e)) => {
-                        last_err = format!("{e:#}");
-                        if should_retry(&last_err) {
-                            warn!(
-                                job_id = %job.id,
-                                attempt,
-                                error = %last_err,
-                                "Retryable failure, restarting Chrome..."
-                            );
-                            if let Some(mut c) = chrome.take() {
-                                c.shutdown();
-                            }
-                            sleep(Duration::from_secs(RETRY_BACKOFF_SECS * attempt as u64)).await;
-                            continue;
-                        }
-                        break; // Non-retryable
-                    }
-                    Err(_) => {
-                        last_err = format!(
-                            "Job timed out after {JOB_TIMEOUT_SECS}s — Chrome may be stuck"
-                        );
-                        warn!("Job {} {last_err}, killing Chrome...", job.id);
-                        if let Some(mut c) = chrome.take() {
-                            c.shutdown();
-                        }
-                        if attempt < MAX_RETRIES {
-                            sleep(Duration::from_secs(RETRY_BACKOFF_SECS * attempt as u64)).await;
-                            continue;
-                        }
-                        break;
-                    }
+                Err(last_err) => {
+                    error!("Job {} failed: {last_err}", job.id);
+                    let _ = state.db.fail(job.id, &last_err);
                 }
-            }
-
-            if !succeeded {
-                error!("Job {} failed: {last_err}", job.id);
-                let _ = state.db.fail(job.id, &last_err);
             }
         }
     }
+}
+
+/// Attempt a job with retries, managing Chrome lifecycle.
+async fn attempt_job(
+    state: &AppState,
+    url: &str,
+    chrome: &mut Option<Chrome>,
+    jobs_since_recycle: &mut usize,
+) -> Result<(ruscore_core::ScoreMetadata, usize, Vec<u8>), String> {
+    let _ = state; // suppress unused warning — state may be needed for future retry logic
+    let mut last_err = String::new();
+
+    for attempt in 1..=MAX_RETRIES {
+        if chrome.is_none() {
+            match Chrome::start().await {
+                Ok(c) => {
+                    *chrome = Some(c);
+                    *jobs_since_recycle = 0;
+                }
+                Err(e) => {
+                    last_err = format!("Chrome failed to start: {e:#}");
+                    error!("{last_err}");
+                    sleep(Duration::from_secs(RETRY_BACKOFF_SECS)).await;
+                    continue;
+                }
+            }
+        }
+
+        let session = &mut chrome.as_mut().unwrap().session;
+
+        match timeout(
+            Duration::from_secs(JOB_TIMEOUT_SECS),
+            process_job(session, url),
+        )
+        .await
+        {
+            Ok(Ok(result)) => {
+                *jobs_since_recycle += 1;
+                return Ok(result);
+            }
+            Ok(Err(e)) => {
+                last_err = format!("{e:#}");
+                if should_retry(&last_err) {
+                    warn!(attempt, error = %last_err, "Retryable failure, restarting Chrome...");
+                    if let Some(mut c) = chrome.take() {
+                        c.shutdown();
+                    }
+                    sleep(Duration::from_secs(RETRY_BACKOFF_SECS * attempt as u64)).await;
+                    continue;
+                }
+                break;
+            }
+            Err(_) => {
+                last_err = format!("Job timed out after {JOB_TIMEOUT_SECS}s — Chrome may be stuck");
+                warn!("{last_err}, killing Chrome...");
+                if let Some(mut c) = chrome.take() {
+                    c.shutdown();
+                }
+                if attempt < MAX_RETRIES {
+                    sleep(Duration::from_secs(RETRY_BACKOFF_SECS * attempt as u64)).await;
+                    continue;
+                }
+                break;
+            }
+        }
+    }
+
+    Err(last_err)
 }
 
 /// Determine if an error is retryable (Cloudflare, Chrome crash, network).

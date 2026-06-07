@@ -7,7 +7,7 @@ use tokio::sync::Notify;
 /// Shared state accessible from all request handlers and the background worker.
 #[derive(Clone)]
 pub struct AppState {
-    /// SQLite job database.
+    /// `SQLite` job database.
     pub db: Arc<JobDb>,
     /// Notify the worker when a new job is queued.
     pub job_notify: Arc<Notify>,

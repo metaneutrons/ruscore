@@ -1,4 +1,4 @@
-//! SQLite job persistence.
+//! `SQLite` job persistence.
 
 use anyhow::{Context, Result};
 use rusqlite::{Connection, params};
@@ -26,7 +26,6 @@ impl JobStatus {
             "queued" => Self::Queued,
             "processing" => Self::Processing,
             "completed" => Self::Completed,
-            "failed" => Self::Failed,
             _ => Self::Failed,
         }
     }
@@ -37,7 +36,7 @@ impl JobStatus {
 pub struct Job {
     /// Unique job ID.
     pub id: Uuid,
-    /// MuseScore URL.
+    /// `MuseScore` URL.
     pub url: String,
     /// SHA-256 hash of the URL (for dedup + cache key).
     pub url_hash: String,
@@ -118,7 +117,7 @@ impl JobDb {
         })
     }
 
-    /// Insert a new queued job. Returns None if url_hash already exists.
+    /// Insert a new queued job. Returns None if `url_hash` already exists.
     pub fn insert(&self, id: Uuid, url: &str, url_hash: &str) -> Result<Option<Job>> {
         let conn = self.conn.lock().unwrap();
         // Check for existing job with same URL hash
@@ -143,23 +142,22 @@ impl JobDb {
             "INSERT INTO jobs_fts (id, url, title, composer, arranger, instruments, description) VALUES (?1, ?2, '', '', '', '', '')",
             params![id.to_string(), url],
         )?;
-        self.get_by_id_inner(&conn, id)
+        Ok(find_job_by_id(&conn, id))
     }
 
     /// Get a job by ID.
     pub fn get(&self, id: Uuid) -> Result<Option<Job>> {
         let conn = self.conn.lock().unwrap();
-        self.get_by_id_inner(&conn, id)
-    }
-
-    fn get_by_id_inner(&self, conn: &Connection, id: Uuid) -> Result<Option<Job>> {
-        Ok(conn
-            .query_row(
-                "SELECT id, url, url_hash, status, metadata, pages, error, created_at, updated_at FROM jobs WHERE id = ?1",
-                params![id.to_string()],
-                |row| Ok(row_to_job(row)),
-            )
-            .ok())
+        let result = conn.query_row(
+            "SELECT id, url, url_hash, status, metadata, pages, error, created_at, updated_at FROM jobs WHERE id = ?1",
+            params![id.to_string()],
+            |row| Ok(row_to_job(row)),
+        );
+        match result {
+            Ok(job) => Ok(Some(job)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(e.into()),
+        }
     }
 
     /// Get the next queued job and mark it as processing.
@@ -249,14 +247,16 @@ impl JobDb {
     /// Get PDF bytes for a completed job.
     pub fn get_pdf(&self, id: Uuid) -> Result<Option<Vec<u8>>> {
         let conn = self.conn.lock().unwrap();
-        Ok(conn
-            .query_row(
-                "SELECT pdf_data FROM jobs WHERE id = ?1 AND status = 'completed'",
-                params![id.to_string()],
-                |row| row.get(0),
-            )
-            .ok()
-            .flatten())
+        let result = conn.query_row(
+            "SELECT pdf_data FROM jobs WHERE id = ?1 AND status = 'completed'",
+            params![id.to_string()],
+            |row| row.get(0),
+        );
+        match result {
+            Ok(data) => Ok(data),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(e.into()),
+        }
     }
 
     /// Reset stale "processing" jobs back to "queued" (crash recovery on startup).
@@ -404,7 +404,7 @@ impl JobDb {
         all_params.push(Box::new(per_page));
         all_params.push(Box::new(offset));
         let param_refs: Vec<&dyn rusqlite::types::ToSql> =
-            all_params.iter().map(|v| v.as_ref()).collect();
+            all_params.iter().map(std::convert::AsRef::as_ref).collect();
 
         let jobs = stmt
             .query_map(param_refs.as_slice(), |row| Ok(row_to_job(row)))?
@@ -417,6 +417,15 @@ impl JobDb {
             per_page,
         })
     }
+}
+
+fn find_job_by_id(conn: &Connection, id: Uuid) -> Option<Job> {
+    conn.query_row(
+        "SELECT id, url, url_hash, status, metadata, pages, error, created_at, updated_at FROM jobs WHERE id = ?1",
+        params![id.to_string()],
+        |row| Ok(row_to_job(row)),
+    )
+    .ok()
 }
 
 fn row_to_job(row: &rusqlite::Row) -> Job {
