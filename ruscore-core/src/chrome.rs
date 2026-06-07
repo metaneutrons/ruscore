@@ -22,6 +22,9 @@ pub struct Chrome {
 
 impl Chrome {
     /// Find Chrome, launch it, connect via raw CDP WebSocket.
+    ///
+    /// # Errors
+    /// Returns an error if Chrome is not found, fails to launch, or CDP connection fails.
     pub async fn start() -> Result<Self> {
         let chrome_path = find_chrome()?;
         info!("Found Chrome: {}", chrome_path.display());

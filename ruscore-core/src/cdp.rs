@@ -26,6 +26,9 @@ pub struct CdpSession {
 
 impl CdpSession {
     /// Connect to a Chrome page target's WebSocket endpoint.
+    ///
+    /// # Errors
+    /// Returns an error if the WebSocket connection fails.
     pub async fn connect(ws_url: &str) -> Result<Self> {
         let (ws, _) = tokio_tungstenite::connect_async(ws_url)
             .await
@@ -78,6 +81,9 @@ impl CdpSession {
     }
 
     /// Send a CDP command and wait for the response.
+    ///
+    /// # Errors
+    /// Returns an error if the command times out, the channel closes, or CDP returns an error.
     pub async fn send(&self, method: &str, params: Value) -> Result<Value> {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let msg = json!({ "id": id, "method": method, "params": params });
@@ -102,6 +108,9 @@ impl CdpSession {
     }
 
     /// Evaluate a JS expression and return the result as a string.
+    ///
+    /// # Errors
+    /// Returns an error if the CDP command fails.
     pub async fn evaluate(&self, expression: &str) -> Result<Value> {
         let result = self
             .send(
@@ -122,24 +131,36 @@ impl CdpSession {
     }
 
     /// Evaluate JS and return the result as a String.
+    ///
+    /// # Errors
+    /// Returns an error if the CDP command fails.
     pub async fn evaluate_string(&self, expression: &str) -> Result<String> {
         let val = self.evaluate(expression).await?;
         Ok(val.as_str().unwrap_or_default().to_string())
     }
 
     /// Evaluate JS and return the result as a bool.
+    ///
+    /// # Errors
+    /// Returns an error if the CDP command fails.
     pub async fn evaluate_bool(&self, expression: &str) -> Result<bool> {
         let val = self.evaluate(expression).await?;
         Ok(val.as_bool().unwrap_or(false))
     }
 
     /// Evaluate JS and return the result as f64.
+    ///
+    /// # Errors
+    /// Returns an error if the CDP command fails.
     pub async fn evaluate_f64(&self, expression: &str) -> Result<f64> {
         let val = self.evaluate(expression).await?;
         Ok(val.as_f64().unwrap_or(0.0))
     }
 
     /// Get a network response body by request ID.
+    ///
+    /// # Errors
+    /// Returns an error if the CDP command fails or base64 decoding fails.
     pub async fn get_response_body(&self, request_id: &str) -> Result<Vec<u8>> {
         let result = self
             .send(
@@ -165,6 +186,9 @@ impl CdpSession {
     }
 
     /// Enable only the CDP domains we need (Runtime + Network). Skips Page.enable.
+    ///
+    /// # Errors
+    /// Returns an error if enabling a domain fails.
     pub async fn enable_domains(&self) -> Result<()> {
         self.send("Runtime.enable", json!({})).await?;
         self.send("Network.enable", json!({})).await?;
@@ -173,6 +197,9 @@ impl CdpSession {
     }
 
     /// Navigate by evaluating JS — avoids Page.navigate which requires Page domain.
+    ///
+    /// # Errors
+    /// Returns an error if the JS evaluation fails.
     pub async fn navigate(&self, url: &str) -> Result<()> {
         self.evaluate(&format!("window.location.href = '{url}'"))
             .await?;
@@ -190,6 +217,9 @@ struct TargetInfo {
 }
 
 /// Get the WS URL for the first page target from Chrome's debug endpoint.
+///
+/// # Errors
+/// Returns an error if the HTTP request fails or no page target is found.
 pub async fn discover_page_ws(port: u16) -> Result<String> {
     let targets: Vec<TargetInfo> = reqwest::get(format!("http://127.0.0.1:{port}/json"))
         .await?

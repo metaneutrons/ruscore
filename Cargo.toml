@@ -14,9 +14,6 @@ pedantic = { level = "warn", priority = -1 }
 nursery = { level = "warn", priority = -1 }
 # Allow common pedantic false positives
 module_name_repetitions = "allow"
-must_use_candidate = "allow"
-missing_errors_doc = "allow"
-missing_panics_doc = "allow"
 # Overly noisy for Mutex<Connection> patterns
 significant_drop_tightening = "allow"
 

@@ -12,6 +12,9 @@ use crate::{ScoreMetadata, ScorePages};
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Convert scored SVG pages to a single merged PDF file with embedded metadata.
+///
+/// # Errors
+/// Returns an error if SVG parsing, PDF conversion, or file writing fails.
 pub fn generate(pages: &ScorePages, metadata: &ScoreMetadata, output: &Path) -> Result<()> {
     info!("Converting {} SVGs to PDF...", pages.len());
 

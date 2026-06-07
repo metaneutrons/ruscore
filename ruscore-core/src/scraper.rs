@@ -10,6 +10,9 @@ use crate::cdp::CdpSession;
 use crate::{ScoreMetadata, ScorePages};
 
 /// Scrape all score SVG pages and metadata from a `MuseScore` URL.
+///
+/// # Errors
+/// Returns an error if navigation, Cloudflare bypass, SVG capture, or metadata extraction fails.
 pub async fn scrape(session: &mut CdpSession, url: &str) -> Result<(ScorePages, ScoreMetadata)> {
     let svg_re = Regex::new(r"score_(\d+)\.svg")?;
 
