@@ -1,20 +1,35 @@
 import { JobStatus } from "@/lib/types";
 
-const styles: Record<JobStatus, string> = {
-  queued: "bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300",
-  processing:
-    "bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-300 animate-pulse",
-  completed:
-    "bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-300",
-  failed: "bg-red-100 text-red-700 dark:bg-red-900 dark:text-red-300",
+const config: Record<JobStatus, { bg: string; text: string; label: string }> = {
+  queued: {
+    bg: "bg-gray-100 dark:bg-gray-800",
+    text: "text-gray-800 dark:text-gray-200",
+    label: "Queued",
+  },
+  processing: {
+    bg: "bg-blue-50 dark:bg-blue-950",
+    text: "text-blue-900 dark:text-blue-200 motion-safe:animate-pulse",
+    label: "Processing",
+  },
+  completed: {
+    bg: "bg-green-50 dark:bg-green-950",
+    text: "text-green-900 dark:text-green-200",
+    label: "Completed",
+  },
+  failed: {
+    bg: "bg-red-50 dark:bg-red-950",
+    text: "text-red-900 dark:text-red-200",
+    label: "Failed",
+  },
 };
 
 export function StatusBadge({ status }: { status: JobStatus }) {
+  const c = config[status];
   return (
     <span
-      className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${styles[status]}`}
+      className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold ${c.bg} ${c.text}`}
     >
-      {status}
+      {c.label}
     </span>
   );
 }

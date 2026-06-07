@@ -3,14 +3,20 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
+  /* AAA-compliant light palette */
   --color-bg: #ffffff;
   --color-bg-secondary: #f9fafb;
   --color-bg-tertiary: #f3f4f6;
   --color-text: #111827;
-  --color-text-secondary: #6b7280;
-  --color-border: #e5e7eb;
-  --color-accent: #2563eb;
-  --color-accent-hover: #1d4ed8;
+  --color-text-secondary: #374151;
+  --color-border: #d1d5db;
+  --color-accent: #1e40af;
+  --color-accent-hover: #1e3a8a;
+  --color-ring: #1e40af;
+  --color-destructive: #991b1b;
+  --color-destructive-hover: #7f1d1d;
+  --color-success: #166534;
+  --color-warning: #92400e;
 }
 
 .dark {
@@ -18,13 +24,59 @@
   --color-bg-secondary: #1e293b;
   --color-bg-tertiary: #334155;
   --color-text: #f1f5f9;
-  --color-text-secondary: #94a3b8;
-  --color-border: #334155;
-  --color-accent: #3b82f6;
-  --color-accent-hover: #60a5fa;
+  --color-text-secondary: #cbd5e1;
+  --color-border: #475569;
+  --color-accent: #93c5fd;
+  --color-accent-hover: #bfdbfe;
+  --color-ring: #93c5fd;
+  --color-destructive: #fca5a5;
+  --color-destructive-hover: #fecaca;
+  --color-success: #86efac;
+  --color-warning: #fcd34d;
 }
 
 body {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
   background-color: var(--color-bg);
   color: var(--color-text);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Skip-to-content link */
+.skip-link {
+  position: absolute;
+  top: -100%;
+  left: 16px;
+  z-index: 9999;
+  padding: 8px 16px;
+  background: var(--color-accent);
+  color: #ffffff;
+  border-radius: 8px;
+  font-weight: 600;
+  font-size: 0.875rem;
+  text-decoration: none;
+  transition: top 0.2s ease;
+}
+.skip-link:focus {
+  top: 16px;
+}
+
+/* Reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Focus ring utility */
+.focus-ring {
+  outline: none;
+}
+.focus-ring:focus-visible {
+  box-shadow: 0 0 0 3px var(--color-bg), 0 0 0 5px var(--color-ring);
+  border-radius: inherit;
 }
