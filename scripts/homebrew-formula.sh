@@ -25,6 +25,8 @@ class Ruscore < Formula
   homepage "https://github.com/metaneutrons/ruscore"
   license "AGPL-3.0-only"
 
+  depends_on :macos
+
   on_macos do
     on_arm do
       url "$base-aarch64-apple-darwin.tar.gz"
@@ -36,8 +38,6 @@ class Ruscore < Formula
       sha256 "$intel"
     end
   end
-
-  depends_on :macos
 
   def install
     bin.install "ruscore"
