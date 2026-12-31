@@ -1,0 +1,34 @@
+name: Temporary Homebrew probe
+on:
+  push:
+    branches: [ci/release-through-hub]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ruscore-v1.5.0
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: Homebrew/actions/setup-homebrew@b5774e604ae5b43db5b6eb59a831cb604f1ce660 # 2026.12.07.1
+        with:
+          core: false
+          cask: false
+      - run: |
+          set -euo pipefail
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*apple-darwin.tar.gz' --dir artifacts
+          brew tap-new --no-git probe/tap
+          brew trust --tap probe/tap
+          scripts/homebrew-formula.sh "$TAG" artifacts "$(brew --repository probe/tap)/Formula/ruscore.rb"
+          brew audit --strict probe/tap/ruscore || audit=failed
+          brew install probe/tap/ruscore
+          brew test probe/tap/ruscore
+          [[ "${audit:-ok}" == ok ]]
