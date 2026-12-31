@@ -8,8 +8,7 @@ set -euo pipefail
 
 [[ $# -eq 3 ]] || { echo 'usage: homebrew-formula.sh <tag> <directory> <output>' >&2; exit 2; }
 tag=$1; archives=$2; output=$3
-[[ "$tag" =~ ^ruscore-v([0-9]+\.[0-9]+\.[0-9]+)$ ]] || { echo "unexpected tag: $tag" >&2; exit 1; }
-version=${BASH_REMATCH[1]}
+[[ "$tag" =~ ^ruscore-v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "unexpected tag: $tag" >&2; exit 1; }
 
 sha() {
   local archive="$archives/ruscore-$tag-$1.tar.gz"
@@ -24,20 +23,21 @@ cat > "$output" <<RUBY
 class Ruscore < Formula
   desc "Scrape MuseScore sheet music and convert to high-quality vector PDF"
   homepage "https://github.com/metaneutrons/ruscore"
-  version "$version"
   license "AGPL-3.0-only"
 
+  on_macos do
+    on_arm do
+      url "$base-aarch64-apple-darwin.tar.gz"
+      sha256 "$arm"
+    end
+
+    on_intel do
+      url "$base-x86_64-apple-darwin.tar.gz"
+      sha256 "$intel"
+    end
+  end
+
   depends_on :macos
-
-  on_arm do
-    url "$base-aarch64-apple-darwin.tar.gz"
-    sha256 "$arm"
-  end
-
-  on_intel do
-    url "$base-x86_64-apple-darwin.tar.gz"
-    sha256 "$intel"
-  end
 
   def install
     bin.install "ruscore"
